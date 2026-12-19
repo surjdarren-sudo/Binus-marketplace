@@ -95,4 +95,4 @@ Tidak memakai Bootstrap.
 Validasi dilakukan di sisi klien dan server.
 Lisensi
 
-Dibuat untuk keperluan lomba dan pembelajaran.
+Dibuat untuk keperluan project kampus
