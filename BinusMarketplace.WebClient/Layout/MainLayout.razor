@@ -1,0 +1,119 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@using Microsoft.AspNetCore.Components.Routing
+@inject ToastService Toast
+@inject AuthStateProvider Auth
+@inject NavigationManager Nav
+@inject FormClient Forms
+
+@if (Toast.Message != null)
+{
+    <div class="toast @(Toast.IsError ? "toast-error" : "toast-ok")" @onclick="Toast.Hide">
+        @Toast.Message
+    </div>
+}
+
+<header class="app-header">
+    <a class="brand" href="/">
+        <span class="brand-logo">BM</span>
+        <span class="brand-name">Binus Marketplace</span>
+    </a>
+
+    <div class="header-actions">
+        <AuthorizeView>
+            <Authorized>
+                <NotificationBell />
+
+                <div class="profile-menu">
+                    <img class="avatar" src="@(string.IsNullOrEmpty(photoUrl) ? "img/avatar.svg" : photoUrl)"
+                         alt="profile" @onclick="ToggleMenu" onerror="this.src='img/avatar.svg'" />
+
+                    @if (menuOpen)
+                    {
+                        <div class="menu-backdrop" @onclick="CloseMenu"></div>
+                        <div class="menu">
+                            <div class="menu-item" @onclick="GoProfile">Edit Profile</div>
+                            <div class="menu-item" @onclick="Logout">Logout</div>
+                        </div>
+                    }
+                </div>
+            </Authorized>
+        </AuthorizeView>
+    </div>
+</header>
+
+<main class="app-content">@Body</main>
+
+@code {
+    private bool menuOpen;
+    private string? photoUrl;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Toast.OnChange += Refresh;
+        Nav.LocationChanged += OnLocationChanged;
+        ProfileEvents.Changed += OnProfileChanged;
+        await LoadPhotoAsync();
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        await LoadPhotoAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async void OnProfileChanged()
+    {
+        await LoadPhotoAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadPhotoAsync()
+    {
+        var uri = Nav.Uri;
+        if (uri.Contains("/login") || uri.Contains("/register"))
+        {
+            photoUrl = null;
+            return;
+        }
+
+        try
+        {
+            var response = await Forms.SendAsync(HttpMethod.Get, "api/v1/Users/me");
+            photoUrl = response.IsSuccessStatusCode
+                ? (await response.Content.ReadFromJsonAsync<ProfileInfo>())?.PhotoUrl
+                : null;
+        }
+        catch (HttpRequestException)
+        {
+            // header tetap memakai avatar bawaan
+        }
+    }
+
+    private void ToggleMenu() => menuOpen = !menuOpen;
+
+    private void CloseMenu() => menuOpen = false;
+
+    private void GoProfile()
+    {
+        menuOpen = false;
+        Nav.NavigateTo("profile");
+    }
+
+    private async Task Logout()
+    {
+        menuOpen = false;
+        photoUrl = null;
+        await Auth.LogoutAsync();
+        Nav.NavigateTo("login");
+    }
+
+    public void Dispose()
+    {
+        Toast.OnChange -= Refresh;
+        Nav.LocationChanged -= OnLocationChanged;
+        ProfileEvents.Changed -= OnProfileChanged;
+    }
+}

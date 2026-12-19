@@ -1,0 +1,112 @@
+@inject ApiClient Api
+@inject ToastService Toast
+@inject NavigationManager Nav
+
+<section class="section">
+    <div class="section-head">
+        <h3>@Title</h3>
+        @if (IsMine)
+        {
+            <button class="btn-create" @onclick='() => Nav.NavigateTo("create")'>+ Create Listing</button>
+        }
+    </div>
+
+    <input class="search" placeholder="@SearchPlaceholder"
+           @bind="search" @bind:event="oninput" @onkeydown="OnKeyDown" />
+
+    @if (loading)
+    {
+        <p class="muted">Memuat...</p>
+    }
+    else if (data == null || data.Items.Count == 0)
+    {
+        <p class="muted">Tidak ada produk.</p>
+    }
+    else
+    {
+        <div class="grid">
+            @foreach (var p in data.Items)
+            {
+                var id = p.Id;
+                <div class="card" @onclick="() => Open(id)">
+                    <div class="card-img">
+                        <img src="@(string.IsNullOrWhiteSpace(p.ImageUrl) ? "img/placeholder.svg" : p.ImageUrl)"
+                             alt="@p.Name"
+                             onerror="this.onerror=null;this.src='img/placeholder.svg'" />
+                        @if (IsMine && p.IsSold)
+                        {
+                            <span class="sold">SOLD</span>
+                        }
+                    </div>
+                    <div class="card-title" title="@p.Name">@p.Name</div>
+                    <div class="card-price">@Money.Idr(p.Price)</div>
+                </div>
+            }
+        </div>
+
+        <div class="pager">
+            <button disabled="@(page <= 1)" @onclick="() => Load(page - 1)">« Prev</button>
+            @for (var i = 1; i <= data!.TotalPages; i++)
+            {
+                var n = i;
+                <button class="@(n == page ? "active" : "")" @onclick="() => Load(n)">@n</button>
+            }
+            <button disabled="@(page >= data!.TotalPages)" @onclick="() => Load(page + 1)">Next »</button>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public string Endpoint { get; set; } = "";
+    [Parameter] public string SearchPlaceholder { get; set; } = "";
+    [Parameter] public bool IsMine { get; set; }
+
+    private PagedResult<ProductListItem>? data;
+    private string search = "";
+    private int page = 1;
+    private bool loading;
+
+    protected override async Task OnInitializedAsync() => await Load(1);
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await Load(1);
+    }
+
+    private void Open(int id) => Nav.NavigateTo($"product/{id}");
+
+    private async Task Load(int newPage)
+    {
+        loading = true;
+
+        try
+        {
+            var url = $"{Endpoint}?search={Uri.EscapeDataString(search.Trim())}&page={newPage}&pageSize=8";
+            var res = await Api.GetAsync(url);
+
+            if ((int)res.StatusCode == 401)
+            {
+                Nav.NavigateTo("login");
+                return;
+            }
+
+            if (!res.IsSuccessStatusCode)
+            {
+                Toast.Show("Gagal memuat produk", true);
+                return;
+            }
+
+            data = await res.Content.ReadFromJsonAsync<PagedResult<ProductListItem>>();
+            page = newPage;
+        }
+        catch (HttpRequestException)
+        {
+            Toast.Show("Tidak bisa terhubung ke server", true);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+}

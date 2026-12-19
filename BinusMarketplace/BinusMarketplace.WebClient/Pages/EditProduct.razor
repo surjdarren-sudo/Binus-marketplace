@@ -1,0 +1,246 @@
+@page "/edit/{Id:int}"
+@using Microsoft.AspNetCore.Components.Forms
+@using System.Net
+@inject FormClient Forms
+@inject ToastService Toast
+@inject NavigationManager Nav
+
+<AuthorizeView>
+    <Authorized>
+        <div class="cl-page">
+            <a class="cl-back" href="/">&larr; Back to My Listings</a>
+
+            @if (_loading)
+            {
+                <p>Memuat...</p>
+            }
+            else
+            {
+                <div class="cl-card">
+                    <h2 class="ep-title">Edit Product Information</h2>
+
+                    <div class="cl-field">
+                        <label>Manage Photos (Max 10)</label>
+                        <div class="ep-photos">
+                            @foreach (var img in _images)
+                            {
+                                var current = img;
+                                <div class="ep-tile">
+                                    <img src="@current.Url" onerror="this.src='img/placeholder.svg'" />
+                                    <button type="button" class="ep-remove" @onclick="() => _images.Remove(current)">&times;</button>
+                                </div>
+                            }
+                            @foreach (var f in _newFiles)
+                            {
+                                var file = f;
+                                <div class="ep-tile ep-new">
+                                    <span>@file.Name</span>
+                                    <button type="button" class="ep-remove" @onclick="() => _newFiles.Remove(file)">&times;</button>
+                                </div>
+                            }
+                            <label class="ep-add">
+                                + Add Photo
+                                <InputFile OnChange="OnFilesChanged" multiple accept=".jpg,.jpeg,.png" class="ep-file-input" />
+                            </label>
+                        </div>
+                        <div class="cl-hint">Click the X to delete a photo, or click "+ Add Photo" to upload more.</div>
+                        @if (_errors.ContainsKey("photos"))
+                        {
+                            <div class="cl-error">@_errors["photos"]</div>
+                        }
+                    </div>
+
+                    <div class="cl-field">
+                        <label>Item Name</label>
+                        <input type="text" @bind="_name" @bind:event="oninput" />
+                        @if (_errors.ContainsKey("name"))
+                        {
+                            <div class="cl-error">@_errors["name"]</div>
+                        }
+                    </div>
+
+                    <div class="cl-field">
+                        <label>Price (IDR)</label>
+                        <input type="text" inputmode="numeric" @bind="_price" @bind:event="oninput" />
+                        @if (_errors.ContainsKey("price"))
+                        {
+                            <div class="cl-error">@_errors["price"]</div>
+                        }
+                    </div>
+
+                    <div class="cl-field">
+                        <label>Description</label>
+                        <textarea rows="8" @bind="_description" @bind:event="oninput"></textarea>
+                        @if (_errors.ContainsKey("description"))
+                        {
+                            <div class="cl-error">@_errors["description"]</div>
+                        }
+                    </div>
+
+                    <div class="ep-buttons">
+                        <button type="button" class="cl-submit" disabled="@_busy" @onclick="SaveAsync">
+                            @(_busy ? "Saving..." : "Save Changes")
+                        </button>
+                        <a class="ep-cancel" href="@($"product/{Id}")">Cancel</a>
+                    </div>
+                </div>
+            }
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <RedirectToLogin />
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private const long MaxPhotoBytes = 10 * 1024 * 1024;
+
+    private List<ProductImageItem> _images = new();
+    private readonly List<IBrowserFile> _newFiles = new();
+    private readonly Dictionary<string, string> _errors = new();
+    private string _name = "";
+    private string _price = "";
+    private string _description = "";
+    private bool _loading = true;
+    private bool _busy;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        try
+        {
+            var response = await Forms.SendAsync(HttpMethod.Get, $"api/v1/Products/{Id}");
+            var product = response.IsSuccessStatusCode
+                ? await response.Content.ReadFromJsonAsync<ProductInfo>()
+                : null;
+
+            if (product == null || !product.IsOwner)
+            {
+                Nav.NavigateTo("/");
+                return;
+            }
+
+            _images = product.Images;
+            _name = product.Name;
+            _price = decimal.Truncate(product.Price).ToString();
+            _description = product.Description;
+        }
+        catch (HttpRequestException)
+        {
+            Toast.Show("Tidak dapat terhubung ke server", true);
+        }
+        _loading = false;
+    }
+
+    private void OnFilesChanged(InputFileChangeEventArgs e)
+    {
+        foreach (var f in e.GetMultipleFiles(100))
+            _newFiles.Add(f);
+    }
+
+    private bool Validate()
+    {
+        _errors.Clear();
+
+        var total = _images.Count + _newFiles.Count;
+        if (total < 1) _errors["photos"] = "Minimal 1 foto";
+        else if (total > 10) _errors["photos"] = "Maksimal 10 foto";
+        else
+        {
+            foreach (var f in _newFiles)
+            {
+                var ext = Path.GetExtension(f.Name).ToLowerInvariant();
+                if (ext != ".jpg" && ext != ".jpeg" && ext != ".png")
+                {
+                    _errors["photos"] = "Format foto harus JPG atau PNG";
+                    break;
+                }
+                if (f.Size > MaxPhotoBytes)
+                {
+                    _errors["photos"] = "Ukuran foto maksimal 10MB";
+                    break;
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(_name))
+            _errors["name"] = "Nama produk wajib diisi";
+
+        var price = (_price ?? "").Trim();
+        if (price.Length == 0)
+            _errors["price"] = "Harga wajib diisi";
+        else if (!price.All(char.IsDigit))
+            _errors["price"] = "Harga hanya boleh berisi angka";
+        else if (decimal.Parse(price) <= 0)
+            _errors["price"] = "Harga harus lebih besar dari 0";
+
+        if (string.IsNullOrWhiteSpace(_description))
+            _errors["description"] = "Deskripsi wajib diisi";
+        else if (_description.Trim().Length > 2000)
+            _errors["description"] = "Deskripsi maksimal 2000 karakter";
+
+        return _errors.Count == 0;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_busy || !Validate()) return;
+
+        _busy = true;
+        try
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(_name.Trim()), "Name");
+            form.Add(new StringContent(_price.Trim()), "Price");
+            form.Add(new StringContent(_description.Trim()), "Description");
+
+            foreach (var img in _images)
+                form.Add(new StringContent(img.Id.ToString()), "KeepImageIds");
+
+            foreach (var f in _newFiles)
+            {
+                var content = new StreamContent(f.OpenReadStream(MaxPhotoBytes));
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(
+                    string.IsNullOrEmpty(f.ContentType) ? "image/jpeg" : f.ContentType);
+                form.Add(content, "NewPhotos", f.Name);
+            }
+
+            var response = await Forms.SendAsync(HttpMethod.Put, $"api/v1/Products/{Id}", form);
+
+            if (response.IsSuccessStatusCode)
+            {
+                Toast.Show("Perubahan berhasil disimpan", false);
+                Nav.NavigateTo($"product/{Id}");
+                return;
+            }
+
+            if (response.StatusCode == HttpStatusCode.BadRequest)
+            {
+                var problem = await response.Content.ReadFromJsonAsync<ServerProblem>();
+                if (problem?.Errors != null)
+                    foreach (var pair in problem.Errors)
+                        if (pair.Value.Length > 0)
+                            _errors[pair.Key.ToLowerInvariant()] = pair.Value[0];
+            }
+            else if (response.StatusCode == HttpStatusCode.ServiceUnavailable ||
+                     response.StatusCode == HttpStatusCode.GatewayTimeout)
+            {
+                Toast.Show("Koneksi terputus saat mengunggah, silakan coba lagi", true);
+            }
+            else
+            {
+                Toast.Show("Gagal menyimpan perubahan", true);
+            }
+        }
+        catch (HttpRequestException)
+        {
+            Toast.Show("Koneksi terputus saat mengunggah, silakan coba lagi", true);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

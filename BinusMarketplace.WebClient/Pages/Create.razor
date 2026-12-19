@@ -1,0 +1,208 @@
+@page "/create"
+@using Microsoft.AspNetCore.Components.Forms
+@using System.Net
+@inject FormClient Forms
+@inject ToastService Toast
+@inject NavigationManager Nav
+
+<AuthorizeView>
+    <Authorized>
+        <div class="cl-page">
+            <a class="cl-back" href="/">&larr; Cancel</a>
+
+            <div class="cl-card">
+                <h2>Create New Listing</h2>
+
+                <div class="cl-field">
+                    <label>Upload Photos (Min 1, Max 10)</label>
+                    <div class="cl-hint">Format: JPG, PNG</div>
+                    <InputFile OnChange="OnFilesChanged" multiple accept=".jpg,.jpeg,.png" />
+
+                    @if (_files.Count > 0)
+                    {
+                        <ul class="cl-files">
+                            @foreach (var f in _files)
+                            {
+                                <li>
+                                    <span>@f.Name</span>
+                                    <button type="button" class="cl-x" @onclick="() => RemoveFile(f)">&times;</button>
+                                </li>
+                            }
+                        </ul>
+                    }
+                    @if (_errors.ContainsKey("photos"))
+                    {
+                        <div class="cl-error">@_errors["photos"]</div>
+                    }
+                </div>
+
+                <div class="cl-field">
+                    <label>Item Name</label>
+                    <input type="text" @bind="_name" @bind:event="oninput" placeholder="Nama produk" />
+                    @if (_errors.ContainsKey("name"))
+                    {
+                        <div class="cl-error">@_errors["name"]</div>
+                    }
+                </div>
+
+                <div class="cl-field">
+                    <label>Price (IDR)</label>
+                    <input type="text" inputmode="numeric" @bind="_price" @bind:event="oninput" placeholder="Contoh: 1500000" />
+                    @if (_errors.ContainsKey("price"))
+                    {
+                        <div class="cl-error">@_errors["price"]</div>
+                    }
+                </div>
+
+                <div class="cl-field">
+                    <label>Description</label>
+                    <textarea rows="5" @bind="_description" @bind:event="oninput" placeholder="Deskripsi produk"></textarea>
+                    @if (_errors.ContainsKey("description"))
+                    {
+                        <div class="cl-error">@_errors["description"]</div>
+                    }
+                </div>
+
+                <button type="button" class="cl-submit" disabled="@_busy" @onclick="SubmitAsync">
+                    @(_busy ? "Uploading..." : "Submit Listing")
+                </button>
+            </div>
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <RedirectToLogin />
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    private const long MaxPhotoBytes = 10 * 1024 * 1024;
+
+    private readonly List<IBrowserFile> _files = new();
+    private readonly Dictionary<string, string> _errors = new();
+    private string _name = "";
+    private string _price = "";
+    private string _description = "";
+    private bool _busy;
+
+    private void OnFilesChanged(InputFileChangeEventArgs e)
+    {
+        // tambahkan ke daftar; batas jumlah diperiksa saat submit
+        foreach (var f in e.GetMultipleFiles(100))
+            _files.Add(f);
+    }
+
+    private void RemoveFile(IBrowserFile file) => _files.Remove(file);
+
+    private bool Validate()
+    {
+        _errors.Clear();
+
+        if (_files.Count < 1) _errors["photos"] = "Minimal 1 foto";
+        else if (_files.Count > 10) _errors["photos"] = "Maksimal 10 foto";
+        else
+        {
+            foreach (var f in _files)
+            {
+                var ext = Path.GetExtension(f.Name).ToLowerInvariant();
+                if (ext != ".jpg" && ext != ".jpeg" && ext != ".png")
+                {
+                    _errors["photos"] = "Format foto harus JPG atau PNG";
+                    break;
+                }
+                if (f.Size > MaxPhotoBytes)
+                {
+                    _errors["photos"] = "Ukuran foto maksimal 10MB";
+                    break;
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(_name))
+            _errors["name"] = "Nama produk wajib diisi";
+
+        var price = (_price ?? "").Trim();
+        if (price.Length == 0)
+            _errors["price"] = "Harga wajib diisi";
+        else if (!price.All(char.IsDigit))
+            _errors["price"] = "Harga hanya boleh berisi angka";
+        else if (decimal.Parse(price) <= 0)
+            _errors["price"] = "Harga harus lebih besar dari 0";
+
+        if (string.IsNullOrWhiteSpace(_description))
+            _errors["description"] = "Deskripsi wajib diisi";
+        else if (_description.Trim().Length > 2000)
+            _errors["description"] = "Deskripsi maksimal 2000 karakter";
+
+        return _errors.Count == 0;
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_busy || !Validate()) return;
+
+        _busy = true;
+        try
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(_name.Trim()), "Name");
+            form.Add(new StringContent(_price.Trim()), "Price");
+            form.Add(new StringContent(_description.Trim()), "Description");
+
+            foreach (var f in _files)
+            {
+                var content = new StreamContent(f.OpenReadStream(MaxPhotoBytes));
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(
+                    string.IsNullOrEmpty(f.ContentType) ? "image/jpeg" : f.ContentType);
+                form.Add(content, "Photos", f.Name);
+            }
+
+            var response = await Forms.SendAsync(HttpMethod.Post, "api/v1/Products", form);
+
+            if (response.IsSuccessStatusCode)
+            {
+                Toast.Show("Produk berhasil dibuat", false);
+                Nav.NavigateTo("/");
+                return;
+            }
+
+            if (response.StatusCode == HttpStatusCode.BadRequest)
+            {
+                await ReadServerErrorsAsync(response);
+            }
+            else if (response.StatusCode == HttpStatusCode.ServiceUnavailable ||
+                     response.StatusCode == HttpStatusCode.GatewayTimeout)
+            {
+                Toast.Show("Koneksi terputus saat mengunggah, silakan coba lagi", true);
+            }
+            else
+            {
+                Toast.Show("Terjadi kesalahan, silakan coba lagi", true);
+            }
+        }
+        catch (HttpRequestException)
+        {
+            Toast.Show("Koneksi terputus saat mengunggah, silakan coba lagi", true);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ReadServerErrorsAsync(HttpResponseMessage response)
+    {
+        var problem = await response.Content.ReadFromJsonAsync<ServerProblem>();
+        if (problem?.Errors == null) return;
+
+        foreach (var pair in problem.Errors)
+        {
+            if (pair.Value.Length > 0)
+                _errors[pair.Key.ToLowerInvariant()] = pair.Value[0];
+        }
+    }
+
+    private class ServerProblem
+    {
+        public Dictionary<string, string[]>? Errors { get; set; }
+    }
+}

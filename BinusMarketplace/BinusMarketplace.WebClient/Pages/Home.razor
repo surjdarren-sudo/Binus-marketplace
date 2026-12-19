@@ -1,0 +1,19 @@
+@page "/"
+
+<AuthorizeView>
+    <Authorized>
+        <div class="home-wrap">
+            <ProductSection Title="My Listings"
+                            Endpoint="api/v1/Products/mine"
+                            SearchPlaceholder="Search in My Listings..."
+                            IsMine="true" />
+
+            <ProductSection Title="Marketplace"
+                            Endpoint="api/v1/Products"
+                            SearchPlaceholder="Search items in Marketplace..." />
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <RedirectToLogin />
+    </NotAuthorized>
+</AuthorizeView>

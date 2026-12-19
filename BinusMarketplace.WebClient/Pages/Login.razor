@@ -1,0 +1,70 @@
+@page "/login"
+@inject ApiClient Api
+@inject AuthStateProvider Auth
+@inject ToastService Toast
+@inject NavigationManager Nav
+
+<div class="auth-box auth-sm">
+    <h2>Login to BM</h2>
+
+    <EditForm Model="model" OnValidSubmit="DoLogin">
+        <DataAnnotationsValidator />
+
+        <div class="field">
+            <label>Username</label>
+            <InputText @bind-Value="model.Username" placeholder="Enter username" />
+            <ValidationMessage For="@(() => model.Username)" />
+        </div>
+
+        <div class="field">
+            <label>Password</label>
+            <InputText type="password" @bind-Value="model.Password" placeholder="Enter password" />
+            <ValidationMessage For="@(() => model.Password)" />
+        </div>
+
+        <button type="submit" class="btn" disabled="@busy">Login</button>
+    </EditForm>
+
+    <p class="or">or</p>
+    <button type="button" class="btn btn-outline" @onclick='() => Nav.NavigateTo("register")'>Register New Account</button>
+</div>
+
+@code {
+    private LoginRequest model = new();
+    private bool busy;
+
+    private async Task DoLogin()
+    {
+        busy = true;
+
+        try
+        {
+            var body = new LoginRequest
+            {
+                Username = model.Username.Trim(),
+                Password = model.Password
+            };
+
+            var res = await Api.PostAsync("api/v1/Auth/login", body);
+
+            if (res.IsSuccessStatusCode)
+            {
+                var data = await res.Content.ReadFromJsonAsync<LoginResponse>();
+                await Auth.LoginAsync(data!.Token);
+                Nav.NavigateTo("/");
+            }
+            else if ((int)res.StatusCode == 401)
+                Toast.Show("Username atau password salah", true);
+            else if ((int)res.StatusCode == 429)
+                Toast.Show("Terlalu banyak percobaan, coba lagi nanti", true);
+            else
+                Toast.Show("Terjadi kesalahan", true);
+        }
+        catch (HttpRequestException)
+        {
+            Toast.Show("Tidak bisa terhubung ke server", true);
+        }
+
+        busy = false;
+    }
+}

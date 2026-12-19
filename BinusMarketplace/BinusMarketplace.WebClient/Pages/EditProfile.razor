@@ -1,0 +1,313 @@
+@page "/profile"
+@using Microsoft.AspNetCore.Components.Forms
+@using System.Net
+@inject FormClient Forms
+@inject ToastService Toast
+
+<AuthorizeView>
+    <Authorized>
+        <div class="cl-page">
+            <a class="cl-back" href="/">&larr; Back to Home</a>
+
+            @if (_loading)
+            {
+                <p>Memuat...</p>
+            }
+            else
+            {
+                <div class="cl-card">
+                    <h2 class="ep-title">Edit Profile</h2>
+
+                    <div class="pf-photo-row">
+                        <img class="pf-photo" src="@(_preview ?? (string.IsNullOrEmpty(_profile.PhotoUrl) ? "img/avatar.svg" : _profile.PhotoUrl))"
+                             onerror="this.src='img/avatar.svg'" />
+                        <div>
+                            <label class="pf-change">
+                                Change Photo
+                                <InputFile OnChange="OnPhotoChanged" accept=".jpg,.jpeg,.png" class="ep-file-input" />
+                            </label>
+                            <div class="cl-hint">Format: JPG, PNG. Max size: 2MB.</div>
+                            @if (_profileErrors.ContainsKey("photo"))
+                            {
+                                <div class="cl-error">@_profileErrors["photo"]</div>
+                            }
+                        </div>
+                    </div>
+
+                    <h4 class="pf-section">Personal Information</h4>
+
+                    <div class="cl-field">
+                        <label>Username <span class="pf-note">* Cannot be changed</span></label>
+                        <input type="text" value="@_profile.Username" disabled />
+                    </div>
+
+                    <div class="pf-two">
+                        <div class="cl-field">
+                            <label>First Name</label>
+                            <input type="text" @bind="_firstName" @bind:event="oninput" />
+                            @if (_profileErrors.ContainsKey("firstname"))
+                            {
+                                <div class="cl-error">@_profileErrors["firstname"]</div>
+                            }
+                        </div>
+                        <div class="cl-field">
+                            <label>Last Name</label>
+                            <input type="text" @bind="_lastName" @bind:event="oninput" />
+                        </div>
+                    </div>
+
+                    <div class="cl-field">
+                        <label>Phone Number</label>
+                        <input type="text" inputmode="numeric" @bind="_phone" @bind:event="oninput" />
+                        @if (_profileErrors.ContainsKey("phone"))
+                        {
+                            <div class="cl-error">@_profileErrors["phone"]</div>
+                        }
+                    </div>
+
+                    <div class="cl-field">
+                        <label>Address</label>
+                        <textarea rows="3" @bind="_address" @bind:event="oninput"></textarea>
+                        @if (_profileErrors.ContainsKey("address"))
+                        {
+                            <div class="cl-error">@_profileErrors["address"]</div>
+                        }
+                    </div>
+
+                    <button type="button" class="cl-submit" disabled="@_savingProfile" @onclick="SaveProfileAsync">Save Profile Changes</button>
+
+                    <hr class="pf-hr" />
+
+                    <h4 class="pf-section">Reset Password</h4>
+
+                    <div class="cl-field">
+                        <label>Current Password</label>
+                        <input type="password" @bind="_current" @bind:event="oninput" placeholder="Enter your current password" />
+                        @if (_passwordErrors.ContainsKey("currentpassword"))
+                        {
+                            <div class="cl-error">@_passwordErrors["currentpassword"]</div>
+                        }
+                    </div>
+
+                    <div class="cl-field">
+                        <label>New Password</label>
+                        <input type="password" @bind="_new" @bind:event="oninput" placeholder="Enter new password" />
+                        @if (_passwordErrors.ContainsKey("newpassword"))
+                        {
+                            <div class="cl-error">@_passwordErrors["newpassword"]</div>
+                        }
+                    </div>
+
+                    <div class="cl-field">
+                        <label>Confirm New Password</label>
+                        <input type="password" @bind="_confirm" @bind:event="oninput" placeholder="Re-type new password" />
+                        @if (_passwordErrors.ContainsKey("confirmnewpassword"))
+                        {
+                            <div class="cl-error">@_passwordErrors["confirmnewpassword"]</div>
+                        }
+                    </div>
+
+                    <button type="button" class="cl-submit pf-dark" disabled="@_savingPassword" @onclick="SavePasswordAsync">Update Password</button>
+                </div>
+            }
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <RedirectToLogin />
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    private const long MaxPhotoBytes = 2 * 1024 * 1024;
+
+    private ProfileInfo _profile = new();
+    private readonly Dictionary<string, string> _profileErrors = new();
+    private readonly Dictionary<string, string> _passwordErrors = new();
+
+    private string _firstName = "";
+    private string _lastName = "";
+    private string _phone = "";
+    private string _address = "";
+
+    private string _current = "";
+    private string _new = "";
+    private string _confirm = "";
+
+    private IBrowserFile? _photo;
+    private string? _preview;
+
+    private bool _loading = true;
+    private bool _savingProfile;
+    private bool _savingPassword;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var response = await Forms.SendAsync(HttpMethod.Get, "api/v1/Users/me");
+            if (response.IsSuccessStatusCode)
+            {
+                _profile = await response.Content.ReadFromJsonAsync<ProfileInfo>() ?? new();
+                _firstName = _profile.FirstName;
+                _lastName = _profile.LastName ?? "";
+                _phone = _profile.Phone ?? "";
+                _address = _profile.Address ?? "";
+            }
+        }
+        catch (HttpRequestException)
+        {
+            Toast.Show("Tidak dapat terhubung ke server", true);
+        }
+        _loading = false;
+    }
+
+    private async Task OnPhotoChanged(InputFileChangeEventArgs e)
+    {
+        _profileErrors.Remove("photo");
+        var file = e.File;
+
+        var ext = Path.GetExtension(file.Name).ToLowerInvariant();
+        if (ext != ".jpg" && ext != ".jpeg" && ext != ".png")
+        {
+            _profileErrors["photo"] = "Foto harus berformat JPG atau PNG";
+            _photo = null;
+            _preview = null;
+            return;
+        }
+        if (file.Size > MaxPhotoBytes)
+        {
+            _profileErrors["photo"] = "Ukuran foto maksimal 2MB";
+            _photo = null;
+            _preview = null;
+            return;
+        }
+
+        _photo = file;
+        using var stream = file.OpenReadStream(MaxPhotoBytes);
+        using var ms = new MemoryStream();
+        await stream.CopyToAsync(ms);
+        _preview = $"data:{file.ContentType};base64,{Convert.ToBase64String(ms.ToArray())}";
+    }
+
+    private async Task SaveProfileAsync()
+    {
+        if (_savingProfile) return;
+
+        // hanya memvalidasi formulir profil (bukan kolom sandi)
+        var photoError = _profileErrors.TryGetValue("photo", out var pe) ? pe : null;
+        _profileErrors.Clear();
+        if (photoError != null) _profileErrors["photo"] = photoError;
+
+        if (string.IsNullOrWhiteSpace(_firstName))
+            _profileErrors["firstname"] = "First Name wajib diisi";
+
+        var phone = (_phone ?? "").Trim();
+        if (phone.Length == 0) _profileErrors["phone"] = "Nomor telepon wajib diisi";
+        else if (!phone.All(char.IsDigit)) _profileErrors["phone"] = "Nomor telepon hanya boleh berisi angka";
+
+        if (string.IsNullOrWhiteSpace(_address))
+            _profileErrors["address"] = "Alamat wajib diisi";
+
+        if (_profileErrors.Count > 0) return;
+
+        _savingProfile = true;
+        try
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(_firstName.Trim()), "FirstName");
+            form.Add(new StringContent((_lastName ?? "").Trim()), "LastName");
+            form.Add(new StringContent(phone), "Phone");
+            form.Add(new StringContent(_address.Trim()), "Address");
+
+            if (_photo != null)
+            {
+                var content = new StreamContent(_photo.OpenReadStream(MaxPhotoBytes));
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(
+                    string.IsNullOrEmpty(_photo.ContentType) ? "image/jpeg" : _photo.ContentType);
+                form.Add(content, "Photo", _photo.Name);
+            }
+
+            var response = await Forms.SendAsync(HttpMethod.Put, "api/v1/Users/me", form);
+
+            if (response.IsSuccessStatusCode)
+            {
+                _profile = await response.Content.ReadFromJsonAsync<ProfileInfo>() ?? _profile;
+                _photo = null;
+                _preview = null;
+                Toast.Show("Profil berhasil diperbarui", false);
+                ProfileEvents.Raise();
+            }
+            else if (response.StatusCode == HttpStatusCode.BadRequest)
+            {
+                await ReadErrorsAsync(response, _profileErrors);
+            }
+            else
+            {
+                Toast.Show("Gagal menyimpan profil", true);
+            }
+        }
+        catch (HttpRequestException)
+        {
+            Toast.Show("Tidak dapat terhubung ke server", true);
+        }
+        _savingProfile = false;
+    }
+
+    private async Task SavePasswordAsync()
+    {
+        if (_savingPassword) return;
+
+        // hanya memvalidasi formulir sandi (bukan kolom profil)
+        _passwordErrors.Clear();
+
+        if (string.IsNullOrWhiteSpace(_current)) _passwordErrors["currentpassword"] = "Sandi saat ini wajib diisi";
+        if (string.IsNullOrWhiteSpace(_new)) _passwordErrors["newpassword"] = "Sandi baru wajib diisi";
+        if (string.IsNullOrWhiteSpace(_confirm)) _passwordErrors["confirmnewpassword"] = "Konfirmasi sandi baru wajib diisi";
+        else if (_new != _confirm) _passwordErrors["confirmnewpassword"] = "Sandi baru tidak cocok";
+
+        if (_passwordErrors.Count > 0) return;
+
+        _savingPassword = true;
+        try
+        {
+            var body = JsonContent.Create(new ChangePasswordBody
+            {
+                CurrentPassword = _current,
+                NewPassword = _new,
+                ConfirmNewPassword = _confirm
+            });
+
+            var response = await Forms.SendAsync(HttpMethod.Put, "api/v1/Users/me/password", body);
+
+            if (response.IsSuccessStatusCode)
+            {
+                _current = _new = _confirm = "";
+                Toast.Show("Sandi berhasil diubah", false);
+            }
+            else if (response.StatusCode == HttpStatusCode.BadRequest)
+            {
+                await ReadErrorsAsync(response, _passwordErrors);
+            }
+            else
+            {
+                Toast.Show("Gagal mengubah sandi", true);
+            }
+        }
+        catch (HttpRequestException)
+        {
+            Toast.Show("Tidak dapat terhubung ke server", true);
+        }
+        _savingPassword = false;
+    }
+
+    private static async Task ReadErrorsAsync(HttpResponseMessage response, Dictionary<string, string> target)
+    {
+        var problem = await response.Content.ReadFromJsonAsync<ServerProblem>();
+        if (problem?.Errors == null) return;
+
+        foreach (var pair in problem.Errors)
+            if (pair.Value.Length > 0)
+                target[pair.Key.ToLowerInvariant()] = pair.Value[0];
+    }
+}
+

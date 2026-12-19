@@ -1,0 +1,245 @@
+@page "/product/{Id:int}"
+@using System.Net
+@inject FormClient Forms
+@inject ToastService Toast
+@inject NavigationManager Nav
+@inject IJSRuntime Js
+
+<AuthorizeView>
+    <Authorized>
+        <div class="pd-page">
+            @if (_loading)
+            {
+                <p>Memuat...</p>
+            }
+            else if (_product == null)
+            {
+                <a class="pd-btn pd-outline" href="/">&larr; Back</a>
+                <p style="margin-top:16px">Produk tidak ditemukan.</p>
+            }
+            else
+            {
+                <div class="pd-top">
+                    <a class="pd-btn pd-outline" href="/">&larr; @(_product.IsOwner ? "Back to My Listings" : "Back to Marketplace")</a>
+
+                    @if (_product.IsOwner)
+                    {
+                        <div class="pd-actions">
+                            @if (!_product.IsSold)
+                            {
+                                <button class="pd-btn pd-green" @onclick="MarkSoldAsync">Mark as Sold</button>
+                            }
+                            <button class="pd-btn pd-red" @onclick="DeleteAsync">Delete Product</button>
+                        </div>
+                    }
+                </div>
+
+                <div class="pd-card">
+                    @if (_product.IsOwner)
+                    {
+                        <div class="pd-edit-row">
+                            <a class="pd-btn pd-outline" href="@($"edit/{_product.Id}")">Edit Product</a>
+                        </div>
+                    }
+
+                    @if (_product.Images.Count > 0)
+                    {
+                        <div class="pd-main">
+                            <img src="@_product.Images[_selected].Url" alt="@_product.Name"
+                                 onerror="this.src='img/placeholder.svg'" />
+                        </div>
+                        <div class="pd-thumbs">
+                            @for (var i = 0; i < _product.Images.Count; i++)
+                            {
+                                var index = i;
+                                <img src="@_product.Images[i].Url"
+                                     class="@(index == _selected ? "pd-thumb active" : "pd-thumb")"
+                                     @onclick="() => _selected = index"
+                                     onerror="this.src='img/placeholder.svg'" />
+                            }
+                        </div>
+                    }
+
+                    <h2 class="pd-name">
+                        @_product.Name
+                        @if (_product.IsSold)
+                        {
+                            <span class="pd-sold">SOLD</span>
+                        }
+                    </h2>
+                    <div class="pd-price">@Money.Idr(_product.Price)</div>
+                    <div class="pd-desc">@_product.Description</div>
+
+                    @if (!_product.IsOwner)
+                    {
+                        <div class="pd-seller">
+                            <img class="pd-avatar" src="@(string.IsNullOrEmpty(_product.Seller.PhotoUrl) ? "img/avatar.svg" : _product.Seller.PhotoUrl)"
+                                 onerror="this.src='img/avatar.svg'" />
+                            <div>
+                                <div class="pd-seller-name">@_product.Seller.Name</div>
+                                <div class="pd-seller-active">Active @TimeText.Ago(_product.Seller.LastActiveAt)</div>
+                            </div>
+                        </div>
+                    }
+
+                    <h4 class="pd-comments-title">Comments</h4>
+
+                    <div class="pd-comment-form">
+                        <input type="text" @bind="_commentText" @bind:event="oninput"
+                               placeholder="@(_product.IsOwner ? "Reply to a comment..." : "Ask a question about this item...")"
+                               @onkeyup="OnCommentKey" />
+                        <button class="pd-post" disabled="@_posting" @onclick="PostCommentAsync">@(_product.IsOwner ? "Reply" : "Post")</button>
+                    </div>
+                    @if (!string.IsNullOrEmpty(_commentError))
+                    {
+                        <div class="pd-error">@_commentError</div>
+                    }
+
+                    <div class="pd-comment-list">
+                        @foreach (var c in _comments)
+                        {
+                            <div class="pd-comment">
+                                <strong>@c.UserName@(c.UserId == _product.Seller.Id ? " (Seller)" : ""):</strong>
+                                @c.Text
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <RedirectToLogin />
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private ProductInfo? _product;
+    private List<CommentItem> _comments = new();
+    private int _selected;
+    private bool _loading = true;
+    private bool _posting;
+    private string _commentText = "";
+    private string? _commentError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _selected = 0;
+        try
+        {
+            var response = await Forms.SendAsync(HttpMethod.Get, $"api/v1/Products/{Id}");
+            if (response.IsSuccessStatusCode)
+            {
+                _product = await response.Content.ReadFromJsonAsync<ProductInfo>();
+                await LoadCommentsAsync();
+            }
+            else
+            {
+                _product = null;
+            }
+        }
+        catch (HttpRequestException)
+        {
+            _product = null;
+            Toast.Show("Tidak dapat terhubung ke server", true);
+        }
+        _loading = false;
+    }
+
+    private async Task LoadCommentsAsync()
+    {
+        var response = await Forms.SendAsync(HttpMethod.Get, $"api/v1/products/{Id}/comments");
+        if (response.IsSuccessStatusCode)
+            _comments = await response.Content.ReadFromJsonAsync<List<CommentItem>>() ?? new();
+    }
+
+    private async Task OnCommentKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await PostCommentAsync();
+    }
+
+    private async Task PostCommentAsync()
+    {
+        if (_posting) return;
+
+        var text = (_commentText ?? "").Trim();
+        if (text.Length == 0)
+        {
+            _commentError = "Komentar tidak boleh kosong";
+            return;
+        }
+        if (text.Length > 500)
+        {
+            _commentError = "Komentar maksimal 500 karakter";
+            return;
+        }
+
+        _commentError = null;
+        _posting = true;
+        try
+        {
+            var body = JsonContent.Create(new NewComment { Text = text });
+            var response = await Forms.SendAsync(HttpMethod.Post, $"api/v1/products/{Id}/comments", body);
+
+            if (response.IsSuccessStatusCode)
+            {
+                _commentText = "";
+                await LoadCommentsAsync();
+            }
+            else if (response.StatusCode == HttpStatusCode.BadRequest)
+            {
+                var problem = await response.Content.ReadFromJsonAsync<ServerProblem>();
+                _commentError = problem?.Errors?.Values.FirstOrDefault()?.FirstOrDefault() ?? "Komentar tidak valid";
+            }
+            else
+            {
+                Toast.Show("Gagal mengirim komentar", true);
+            }
+        }
+        catch (HttpRequestException)
+        {
+            Toast.Show("Tidak dapat terhubung ke server", true);
+        }
+        _posting = false;
+    }
+
+    private async Task MarkSoldAsync()
+    {
+        var response = await Forms.SendAsync(HttpMethod.Post, $"api/v1/Products/{Id}/sold");
+        if (response.IsSuccessStatusCode)
+        {
+            Toast.Show("Produk ditandai sebagai SOLD", false);
+            await LoadAsync();
+        }
+        else
+        {
+            Toast.Show("Gagal menandai produk", true);
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        var sure = await Js.InvokeAsync<bool>("confirm", "Hapus produk ini?");
+        if (!sure) return;
+
+        var response = await Forms.SendAsync(HttpMethod.Delete, $"api/v1/Products/{Id}");
+        if (response.IsSuccessStatusCode)
+        {
+            Toast.Show("Produk dihapus", false);
+            Nav.NavigateTo("/");
+        }
+        else
+        {
+            Toast.Show("Gagal menghapus produk", true);
+        }
+    }
+}
+

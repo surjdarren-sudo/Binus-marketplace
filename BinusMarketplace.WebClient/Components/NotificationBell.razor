@@ -1,0 +1,100 @@
+@implements IDisposable
+@inject FormClient Forms
+@inject NavigationManager Nav
+
+<div class="nb-wrap">
+    <button type="button" class="nb-bell" @onclick="ToggleAsync" title="Notifications">
+        &#128276;
+        @if (_unread > 0)
+        {
+            <span class="nb-badge">@(_unread > 9 ? "9+" : _unread.ToString())</span>
+        }
+    </button>
+
+    @if (_open)
+    {
+        <div class="nb-backdrop" @onclick="() => _open = false"></div>
+        <div class="nb-panel">
+            <div class="nb-title">Notifications</div>
+            @if (_items.Count == 0)
+            {
+                <div class="nb-empty">Belum ada notifikasi</div>
+            }
+            @foreach (var n in _items)
+            {
+                var item = n;
+                <div class="@(item.IsRead ? "nb-item" : "nb-item nb-unread")" @onclick="() => GoTo(item)">
+                    <img class="nb-avatar" src="@(string.IsNullOrEmpty(item.SenderPhotoUrl) ? "img/avatar.svg" : item.SenderPhotoUrl)"
+                         onerror="this.src='img/avatar.svg'" />
+                    <div class="nb-body">
+                        <div class="nb-name">@item.SenderName <span class="nb-on">on @item.ProductName</span></div>
+                        <div class="nb-text">@item.MessagePreview</div>
+                        <div class="nb-time">@TimeText.Ago(item.CreatedAt)</div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private int _unread;
+    private List<NotificationItem> _items = new();
+    private bool _open;
+    private Timer? _timer;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        // cek notifikasi baru setiap 15 detik
+        _timer = new Timer(async _ =>
+        {
+            await InvokeAsync(async () =>
+            {
+                await LoadAsync();
+                StateHasChanged();
+            });
+        }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var response = await Forms.SendAsync(HttpMethod.Get, "api/v1/Notifications");
+            if (!response.IsSuccessStatusCode) return;
+
+            var data = await response.Content.ReadFromJsonAsync<NotificationList>();
+            if (data == null) return;
+
+            _unread = data.UnreadCount;
+            _items = data.Items;
+        }
+        catch (HttpRequestException)
+        {
+            // abaikan: coba lagi pada siklus berikutnya
+        }
+    }
+
+    private async Task ToggleAsync()
+    {
+        _open = !_open;
+        if (_open)
+        {
+            await LoadAsync();
+            if (_unread > 0)
+            {
+                await Forms.SendAsync(HttpMethod.Post, "api/v1/Notifications/read");
+                _unread = 0; // item tetap ditampilkan agar penjual bisa melihat mana yang baru
+            }
+        }
+    }
+
+    private void GoTo(NotificationItem item)
+    {
+        _open = false;
+        Nav.NavigateTo($"product/{item.ProductId}");
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}
